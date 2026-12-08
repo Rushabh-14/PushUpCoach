@@ -87,13 +87,14 @@ fun CameraScreen() {
             modifier = Modifier.fillMaxSize(),
             factory = { ctx -> PreviewView(ctx) },
             update = { previewView ->
+                val frontSelected = useFront
                 val providerFuture = ProcessCameraProvider.getInstance(context)
                 providerFuture.addListener({
                     val provider = providerFuture.get()
                     val preview = Preview.Builder().build().also {
                         it.setSurfaceProvider(previewView.surfaceProvider)
                     }
-                    val selector = if (useFront) {
+                    val selector = if (frontSelected) {
                         CameraSelector.DEFAULT_FRONT_CAMERA
                     } else {
                         CameraSelector.DEFAULT_BACK_CAMERA
