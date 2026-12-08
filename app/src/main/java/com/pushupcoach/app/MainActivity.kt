@@ -13,6 +13,11 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -92,8 +97,13 @@ fun CameraScreen() {
     var useFront by remember { mutableStateOf(true) }
 
     val poseState = remember { mutableStateOf<PoseFrame?>(null) }
+    val repState = remember { mutableStateOf(RepState()) }
+    val repCounter = remember { RepCounter() }
     val detector = remember {
-        PoseDetector(context) { frame -> poseState.value = frame }
+        PoseDetector(context) { frame ->
+            poseState.value = frame
+            repState.value = repCounter.update(frame)
+        }
     }
     val executor = remember { Executors.newSingleThreadExecutor() }
 
@@ -142,14 +152,23 @@ fun CameraScreen() {
 
         SkeletonOverlay(poseState)
         StatusText(poseState, detector, Modifier.align(Alignment.TopStart))
+        RepOverlay(repState, Modifier.align(Alignment.TopCenter).padding(top = 56.dp))
 
-        Button(
-            onClick = { useFront = !useFront },
+        Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(24.dp)
+                .padding(24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(if (useFront) "Switch to back camera" else "Switch to front camera")
+            Button(onClick = { useFront = !useFront }) {
+                Text("Flip camera")
+            }
+            Button(onClick = {
+                repCounter.reset()
+                repState.value = RepState()
+            }) {
+                Text("Reset")
+            }
         }
     }
 }
@@ -215,5 +234,35 @@ fun SkeletonOverlay(poseState: State<PoseFrame?>) {
                 center = toScreen(j)
             )
         }
+    }
+}
+
+@Composable
+fun RepOverlay(repState: State<RepState>, modifier: Modifier) {
+    val st = repState.value
+    Column(
+        modifier = modifier
+            .background(Color(0x99000000), RoundedCornerShape(16.dp))
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "${st.reps}",
+            color = Color.White,
+            fontSize = 72.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(text = "push-ups", color = Color.White)
+        Text(
+            text = st.message,
+            color = Color(0xFF00E676),
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        Text(
+            text = "Elbow angle: ${st.elbowAngle?.let { "$it°" } ?: "--"}   Partial: ${st.partialReps}",
+            color = Color.White,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 4.dp)
+        )
     }
 }
