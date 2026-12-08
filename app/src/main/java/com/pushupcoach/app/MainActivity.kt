@@ -8,9 +8,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,17 +22,23 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
+import kotlin.math.max
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,7 +71,7 @@ fun AppRoot() {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
+            verticalArrangement = Arrangement.Center
         ) {
             Text("PushUp Coach needs the camera to count your push-ups.")
             Text(
@@ -82,6 +91,19 @@ fun CameraScreen() {
     val lifecycleOwner = LocalLifecycleOwner.current
     var useFront by remember { mutableStateOf(true) }
 
+    val poseState = remember { mutableStateOf<PoseFrame?>(null) }
+    val detector = remember {
+        PoseDetector(context) { frame -> poseState.value = frame }
+    }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            detector.close()
+            executor.shutdown()
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -91,9 +113,18 @@ fun CameraScreen() {
                 val providerFuture = ProcessCameraProvider.getInstance(context)
                 providerFuture.addListener({
                     val provider = providerFuture.get()
+
                     val preview = Preview.Builder().build().also {
                         it.setSurfaceProvider(previewView.surfaceProvider)
                     }
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                        .build()
+                    analysis.setAnalyzer(executor) { proxy ->
+                        detector.analyze(proxy, frontSelected)
+                    }
+
                     val selector = if (frontSelected) {
                         CameraSelector.DEFAULT_FRONT_CAMERA
                     } else {
@@ -101,13 +132,17 @@ fun CameraScreen() {
                     }
                     try {
                         provider.unbindAll()
-                        provider.bindToLifecycle(lifecycleOwner, selector, preview)
+                        provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
                     } catch (e: Exception) {
                         e.printStackTrace()
                     }
                 }, ContextCompat.getMainExecutor(context))
             }
         )
+
+        SkeletonOverlay(poseState)
+        StatusText(poseState, detector, Modifier.align(Alignment.TopStart))
+
         Button(
             onClick = { useFront = !useFront },
             modifier = Modifier
@@ -115,6 +150,66 @@ fun CameraScreen() {
                 .padding(24.dp)
         ) {
             Text(if (useFront) "Switch to back camera" else "Switch to front camera")
+        }
+    }
+}
+
+@Composable
+fun StatusText(poseState: State<PoseFrame?>, detector: PoseDetector, modifier: Modifier) {
+    val frame = poseState.value
+    val text = detector.initError
+        ?: if (frame != null) "Body detected" else "No body detected"
+    Text(
+        text = text,
+        color = Color.White,
+        modifier = modifier.padding(16.dp)
+    )
+}
+
+// Pairs of joint numbers that are connected by a "bone" (MediaPipe numbering).
+private val BONES = listOf(
+    11 to 12, 11 to 13, 13 to 15, 12 to 14, 14 to 16,   // shoulders and arms
+    11 to 23, 12 to 24, 23 to 24,                       // torso
+    23 to 25, 25 to 27, 24 to 26, 26 to 28,             // legs
+    27 to 29, 29 to 31, 27 to 31, 28 to 30, 30 to 32, 28 to 32 // feet
+)
+
+@Composable
+fun SkeletonOverlay(poseState: State<PoseFrame?>) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val frame = poseState.value ?: return@Canvas
+
+        // The preview fills the screen and crops the edges (FILL_CENTER),
+        // so we map the 0..1 coordinates the same way.
+        val scale = max(size.width / frame.imageWidth, size.height / frame.imageHeight)
+        val offsetX = (size.width - frame.imageWidth * scale) / 2f
+        val offsetY = (size.height - frame.imageHeight * scale) / 2f
+
+        fun toScreen(j: Joint) = Offset(
+            j.x * frame.imageWidth * scale + offsetX,
+            j.y * frame.imageHeight * scale + offsetY
+        )
+
+        val minVisibility = 0.5f
+        for ((a, b) in BONES) {
+            val ja = frame.joints.getOrNull(a) ?: continue
+            val jb = frame.joints.getOrNull(b) ?: continue
+            if (ja.visibility < minVisibility || jb.visibility < minVisibility) continue
+            drawLine(
+                color = Color(0xFF00E676),
+                start = toScreen(ja),
+                end = toScreen(jb),
+                strokeWidth = 8f
+            )
+        }
+        for (index in listOf(0) + (11..32)) {
+            val j = frame.joints.getOrNull(index) ?: continue
+            if (j.visibility < minVisibility) continue
+            drawCircle(
+                color = Color(0xFFFF5252),
+                radius = 10f,
+                center = toScreen(j)
+            )
         }
     }
 }
