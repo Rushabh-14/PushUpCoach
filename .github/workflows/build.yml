@@ -19,6 +19,11 @@ jobs:
         with:
           gradle-version: 8.9
 
+      - name: Download pose model
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L --fail -o app/src/main/assets/pose_landmarker_lite.task https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
+
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace
 
