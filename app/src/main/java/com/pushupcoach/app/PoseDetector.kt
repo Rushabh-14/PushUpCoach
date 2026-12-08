@@ -18,7 +18,7 @@ import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
  * true  = try the phone's graphics chip (faster), fall back to CPU if it fails.
  * false = always use the CPU.
  */
-private const val USE_GPU = true
+private const val USE_GPU = false
 
 /** One body point. x and y are 0..1 relative to the image. */
 data class Joint(val x: Float, val y: Float, val visibility: Float)
