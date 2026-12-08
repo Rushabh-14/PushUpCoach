@@ -158,7 +158,11 @@ fun CameraScreen() {
 fun StatusText(poseState: State<PoseFrame?>, detector: PoseDetector, modifier: Modifier) {
     val frame = poseState.value
     val text = detector.initError
-        ?: if (frame != null) "Body detected" else "No body detected"
+        ?: if (frame != null) {
+            "Body detected | ${frame.fps} FPS | ${frame.latencyMs} ms | ${detector.delegateName}"
+        } else {
+            "No body detected | ${detector.delegateName}"
+        }
     Text(
         text = text,
         color = Color.White,
